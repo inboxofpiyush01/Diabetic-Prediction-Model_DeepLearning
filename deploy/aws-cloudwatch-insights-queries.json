@@ -1,0 +1,36 @@
+{
+  "logGroup": "/ecs/diabetic-prediction-model-deeplearning-main",
+  "region": "ap-south-1",
+  "howToRun": [
+    "aws logs start-query --region ap-south-1 --log-group-name /ecs/diabetic-prediction-model-deeplearning-main --start-time <epoch> --end-time <epoch> --query-string \"<query>\"",
+    "aws logs get-query-results --region ap-south-1 --query-id <id-from-start-query>"
+  ],
+  "quickTail": "aws logs tail /ecs/diabetic-prediction-model-deeplearning-main --region ap-south-1 --follow --format short",
+  "queries": [
+    {
+      "name": "recent-events",
+      "description": "Latest 50 log lines",
+      "query": "fields @timestamp, @message | sort @timestamp desc | limit 50"
+    },
+    {
+      "name": "errors-and-exceptions",
+      "description": "Error, exception, traceback, failed",
+      "query": "fields @timestamp, @message | filter @message like /(?i)(error|exception|traceback|failed|fatal)/ | sort @timestamp desc | limit 50"
+    },
+    {
+      "name": "by-stream",
+      "description": "Group by log stream",
+      "query": "fields @logStream, @message | stats count() by @logStream | sort count() desc"
+    },
+    {
+      "name": "startup",
+      "description": "Container / app startup lines",
+      "query": "fields @timestamp, @message | filter @message like /(?i)(listening|started|uvicorn|streamlit|ready|boot)/ | sort @timestamp desc | limit 30"
+    },
+    {
+      "name": "health-failures",
+      "description": "Health check related",
+      "query": "fields @timestamp, @message | filter @message like /(?i)(health|unhealthy|probe)/ | sort @timestamp desc | limit 30"
+    }
+  ]
+}

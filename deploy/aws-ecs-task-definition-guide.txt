@@ -1,0 +1,20 @@
+ECS Task Definitions - guide (AnyCloud)
+======================================
+
+File: deploy/aws-ecs-task-definition.json
+Family: diabetic-prediction-model-deeplearning-main
+CPU/Memory: 1024 / 2048 (Fargate)
+Network mode: awsvpc (required for Fargate)
+Execution role: omitted (public Docker Hub no-role mode)
+Image: piyushdocker90/diabetic-prediction-model-deeplearning-main:latest
+Container port: 8501
+Logs: CloudWatch awslogs disabled; use ECS service events/stopped-task reasons
+Health check: Python urllib to http://127.0.0.1:8501/
+
+Useful CLI:
+  aws ecs register-task-definition --cli-input-json file://deploy/aws-ecs-task-definition.json
+  aws ecs describe-task-definition --task-definition diabetic-prediction-model-deeplearning-main
+  aws ecs list-task-definitions --family-prefix diabetic-prediction-model-deeplearning-main
+  aws ecs deregister-task-definition --task-definition diabetic-prediction-model-deeplearning-main:<revision>
+
+At deploy, AnyCloud removes executionRoleArn/awslogs and registers a new revision.

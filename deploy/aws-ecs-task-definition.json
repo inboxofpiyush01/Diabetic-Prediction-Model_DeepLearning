@@ -1,0 +1,28 @@
+{
+  "family": "diabetic-prediction-model-deeplearning-main",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "cpu": "1024",
+  "memory": "2048",
+  "containerDefinitions": [
+    {
+      "name": "diabetic-prediction-model-deeplearning-main",
+      "image": "piyushdocker90/diabetic-prediction-model-deeplearning-main:latest",
+      "essential": true,
+      "environment": [
+        {
+          "name": "PORT",
+          "value": "8501"
+        }
+      ],
+      "portMappings": [
+        {
+          "containerPort": 8501,
+          "protocol": "tcp"
+        }
+      ]
+    }
+  ]
+}

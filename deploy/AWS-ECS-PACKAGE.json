@@ -1,0 +1,215 @@
+{
+  "name": "diabetic-prediction-model-deeplearning-main",
+  "platform": "aws-ecs-fargate",
+  "version": 1,
+  "region": "ap-south-1",
+  "cluster": "",
+  "service": "",
+  "image": "piyushdocker90/diabetic-prediction-model-deeplearning-main:latest",
+  "port": 8501,
+  "logGroup": "",
+  "requiredFiles": [
+    "Dockerfile",
+    "deploy/aws-ecs-task-definition.json",
+    "deploy/aws-ecs-deploy.ps1",
+    "deploy/aws-cloudwatch-insights-queries.json",
+    "deploy/AWS-ECS-PACKAGE.json",
+    "deploy/AWS-ECS-README.txt",
+    "deploy/aws-vpc-networking.md",
+    "deploy/aws-ecs-diagnostics.ps1",
+    "deploy/aws-ecs-task-definition-guide.txt"
+  ],
+  "links": {
+    "ecsGettingStarted": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/getting-started.html",
+    "fargate": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html",
+    "taskDefinitions": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definitions.html",
+    "taskExecutionRole": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_execution_IAM_role.html",
+    "taskExecutionRolePolicy": "https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonECSTaskExecutionRolePolicy.html",
+    "fargateNetworking": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-task-networking.html",
+    "cloudWatchLogs": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/using_awslogs.html",
+    "logsInsights": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/AnalyzingLogData.html",
+    "capacityProviders": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/cluster-capacity-providers.html",
+    "fargateSpot": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-capacity-providers.html",
+    "awsCliInstall": "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html",
+    "ecsConsole": "https://console.aws.amazon.com/ecs/v2/clusters",
+    "iamRoles": "https://console.aws.amazon.com/iam/home#/roles",
+    "vpcConsole": "https://console.aws.amazon.com/vpc/home",
+    "dockerHub": "https://hub.docker.com/",
+    "fargatePricing": "https://aws.amazon.com/fargate/pricing/"
+  },
+  "optionalFiles": [
+    ".dockerignore",
+    "requirements.txt",
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml"
+  ],
+  "requiredSettings": {
+    "awsRegion": "AWS region e.g. ap-south-1",
+    "awsCluster": "ECS cluster name",
+    "awsService": "ECS service name",
+    "dockerUser": "Docker Hub username for image push"
+  },
+  "optionalSettings": {
+    "awsRole": "Existing task execution role ARN. Blank uses public-image/no-awslogs mode.",
+    "awsVpcId": "VPC ID e.g. vpc-0abc123 (recommended)",
+    "awsSubnets": "Comma-separated subnet IDs (required to CREATE a new service)",
+    "awsSecurityGroups": "Comma-separated security group IDs allowing container port 8501",
+    "awsAssignPublicIp": "ENABLED (default) or DISABLED",
+    "awsTransitGatewayId": "tgw-xxxxxxxx (optional multi-VPC)",
+    "awsTgwAttachmentId": "tgw-attach-xxxxxxxx (optional)"
+  },
+  "networking": {
+    "mode": "awsvpc",
+    "launchType": "FARGATE",
+    "fargate": {
+      "networkMode": "awsvpc",
+      "requiresCompatibilities": [
+        "FARGATE"
+      ],
+      "assignPublicIp": "ENABLED",
+      "dns": "VPC DNS hostnames/DNS resolution should be enabled for ECR/Docker Hub pulls by name",
+      "eni": "Each task gets an ENI in the chosen subnets",
+      "ports": "Security groups control traffic to containerPort 8501"
+    },
+    "vpc": {
+      "vpcId": "",
+      "subnets": "",
+      "securityGroups": "",
+      "details": [
+        "Use 2+ subnets in different AZs for ECS service stability",
+        "Private subnets + NAT: set awsAssignPublicIp=DISABLED",
+        "Public subnets: awsAssignPublicIp=ENABLED for demo image pulls",
+        "Enable DNS hostnames and DNS resolution on the VPC",
+        "Route tables must reach 0.0.0.0/0 via IGW (public) or NAT (private)"
+      ]
+    },
+    "transitGateway": {
+      "transitGatewayId": "",
+      "attachmentId": "",
+      "purpose": "Connect this VPC to other VPCs/on-prem via TGW for private service access",
+      "steps": [
+        "Create TGW (once per region): aws ec2 create-transit-gateway",
+        "Attach VPC: aws ec2 create-transit-gateway-vpc-attachment --transit-gateway-id tgw-XXX --vpc-id vpc-XXX --subnet-ids subnet-a subnet-b",
+        "Accept attachment if shared across accounts",
+        "Update VPC route tables: destination other-vpc-cidr -> tgw-XXX",
+        "Update NACL/SG to allow required cross-VPC ports"
+      ],
+      "verify": "aws ec2 describe-transit-gateway-attachments --filters Name=resource-id,Values=vpc-XXX"
+    },
+    "settings": {
+      "awsVpcId": "vpc-xxxxxxxx",
+      "awsSubnets": "subnet-aaa,subnet-bbb",
+      "awsSecurityGroups": "sg-xxx",
+      "awsAssignPublicIp": "ENABLED | DISABLED",
+      "awsTransitGatewayId": "tgw-xxxxxxxx (optional)",
+      "awsTgwAttachmentId": "tgw-attach-xxxxxxxx (optional)"
+    },
+    "discover": {
+      "listVpcs": "aws ec2 describe-vpcs --output table",
+      "listSubnets": "aws ec2 describe-subnets --filters Name=vpc-id,Values=vpc-XXX --output table",
+      "listSgs": "aws ec2 describe-security-groups --filters Name=vpc-id,Values=vpc-XXX --output table",
+      "listTgw": "aws ec2 describe-transit-gateways --output table",
+      "listTgwAttachments": "aws ec2 describe-transit-gateway-attachments --output table"
+    },
+    "notes": [
+      "Subnets + SGs must be in the same VPC",
+      "Fargate requires awsvpc network mode (already set in task definition)",
+      "TGW is optional - only needed for multi-VPC / hybrid networking",
+      "Security group must allow inbound TCP 8501 from clients or ALB"
+    ]
+  },
+  "logging": {
+    "driver": "none",
+    "group": "/ecs/diabetic-prediction-model-deeplearning-main",
+    "streamPrefix": "ecs",
+    "retentionDays": 14,
+    "insightsQueriesFile": ""
+  },
+  "iam": {
+    "mode": "no-execution-role-public-image",
+    "executionRoleManagedPolicies": [],
+    "executionRoleExtraActions": [],
+    "deployUserActions": [
+      "ecs:*",
+      "ec2:DescribeSubnets",
+      "ec2:DescribeSecurityGroups",
+      "ec2:DescribeVpcs",
+      "logs:CreateLogGroup",
+      "logs:PutRetentionPolicy",
+      "logs:DescribeLogGroups",
+      "logs:StartQuery",
+      "logs:GetQueryResults",
+      "logs:Tail"
+    ]
+  },
+  "prerequisites": [
+    "AWS CLI v2 installed (aws --version)",
+    "Verified AWS CLI profile/session (`aws login` or `aws sso login`)",
+    "Expected 12-digit AWS account ID locked in AnyCloud settings",
+    "Docker Desktop running",
+    "docker login (Docker Hub)",
+    "Analyze Project + Save in AnyCloud so package files exist"
+  ],
+  "features": [
+    "fargate",
+    "fargate-spot",
+    "awsvpc-networking",
+    "fargate-networking",
+    "vpc-configuration",
+    "transit-gateway-optional",
+    "public-image-no-execution-role",
+    "ecs-event-diagnostics",
+    "docker-build-push",
+    "api-key-env"
+  ],
+  "deploySteps": [
+    "1 AWS CLI configuration",
+    "2 Build and push image",
+    "3 Cluster and task definition (no execution role)",
+    "4 Fargate networking (awsvpc)",
+    "5 Create or update service",
+    "6 Wait stable + ECS event diagnostics"
+  ],
+  "validationChecklist": [
+    "Dockerfile exists in project root",
+    "deploy/aws-ecs-task-definition.json exists",
+    "aws sts get-caller-identity succeeds",
+    "Image pushed and anonymously pullable from a PUBLIC Docker Hub repository",
+    "executionRoleArn and awslogs are omitted",
+    "For new service: awsSubnets and awsSecurityGroups set",
+    "Stopped-task reasons are available through ECS describe-tasks"
+  ],
+  "commands": {
+    "deploy": ".\\\\deploy\\\\aws-ecs-deploy.ps1",
+    "logs": "aws logs tail /ecs/diabetic-prediction-model-deeplearning-main --region ap-south-1 --follow",
+    "serviceStatus": "aws ecs describe-services --cluster <cluster> --services <service> --region ap-south-1",
+    "insights": "See deploy/aws-cloudwatch-insights-queries.json"
+  },
+  "environment": [
+    "PORT"
+  ],
+  "arnExamples": {
+    "taskExecutionRole": "arn:aws:iam::123456789012:role/ecsTaskExecutionRole",
+    "taskRole": "arn:aws:iam::123456789012:role/ecsTaskRole",
+    "format": "arn:aws:iam::ACCOUNT_ID:role/ROLE_NAME",
+    "howToFind": "IAM console -> Roles -> ecsTaskExecutionRole -> copy ARN, or: aws iam list-roles --query \"Roles[?contains(RoleName,'ecs')].Arn\""
+  },
+  "healthCheck": {
+    "ecsContainer": "No language-specific command is forced into the generic task definition",
+    "postDeploy": "AnyCloud probes the resolved public URL after the task is running"
+  },
+  "bestPractices": [
+    "Use no-role mode only with a public Docker Hub image and no awslogs/private registry/secrets",
+    "Configure an existing execution role when enabling CloudWatch Logs or private AWS integrations",
+    "Run tasks in private subnets + NAT for production; public IP is OK for demos",
+    "Security group: allow only ALB/client on container port; egress 443 for image pulls",
+    "Set container health check so ECS replaces unhealthy tasks automatically",
+    "Keep CPU/memory modest (1024/2048) until load tests justify more",
+    "Use ECS service events and stopped-task reasons for diagnostics",
+    "Store API keys in SSM Parameter Store or Secrets Manager; AnyCloud never writes secret values into the generated task definition",
+    "Prefer immutable image tags (git sha) over :latest for rollbacks",
+    "Register a new task definition revision on every deploy; force new deployment"
+  ],
+  "notes": "Public-image mode requires no execution role and disables awslogs. An existing role is required for ECR, private registry credentials, Secrets Manager, or CloudWatch logs."
+}

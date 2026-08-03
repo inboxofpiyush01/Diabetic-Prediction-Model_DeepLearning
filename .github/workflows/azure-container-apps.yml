@@ -1,0 +1,51 @@
+name: Azure Container Apps
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'Dockerfile'
+      - 'requirements.txt'
+      - 'package.json'
+      - 'src/**'
+      - 'app/**'
+      - '.github/workflows/azure-container-apps.yml'
+env:
+  AZURE_RESOURCE_GROUP: anycloud-rg
+  AZURE_LOCATION: eastus
+  ACR_NAME: acsmartllmgateway
+  APP_NAME: diabetic-prediction-model-deeplearning-main
+  APP_PORT: "8501"
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Azure login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+      - name: Ensure providers + RG + ACR
+        run: |
+          az extension add --name containerapp --upgrade --yes || true
+          for p in Microsoft.App Microsoft.OperationalInsights Microsoft.ContainerRegistry Microsoft.Storage Microsoft.Insights Microsoft.Network; do
+            az provider register -n "$p" --wait
+          done
+          az group create --name "$AZURE_RESOURCE_GROUP" --location "$AZURE_LOCATION" --only-show-errors
+          az acr show --name "$ACR_NAME" --resource-group "$AZURE_RESOURCE_GROUP" >/dev/null 2>&1 || \
+            az acr create --name "$ACR_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --location "$AZURE_LOCATION" --sku Basic --admin-enabled true --only-show-errors
+      - name: Build and push image (docker on runner - not ACR Tasks)
+        run: |
+          az acr login --name "$ACR_NAME"
+          docker build --build-arg APP_PORT=$APP_PORT -t $ACR_NAME.azurecr.io/$APP_NAME:latest .
+          docker push $ACR_NAME.azurecr.io/$APP_NAME:latest
+      - name: Deploy Container App from image
+        run: |
+          az containerapp up \
+            --name "$APP_NAME" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --location "$AZURE_LOCATION" \
+            --image "$ACR_NAME.azurecr.io/$APP_NAME:latest" \
+            --ingress external \
+            --target-port "$APP_PORT" \
+            --env-vars PORT=$APP_PORT

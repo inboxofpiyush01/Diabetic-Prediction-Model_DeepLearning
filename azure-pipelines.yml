@@ -1,0 +1,162 @@
+# Azure DevOps - optimized pipeline (fewer tasks, skip work when possible)
+# Setup: create ARM service connection named 'anycloud-azure'
+# Optional: Variable group 'anycloud-api-keys' with CEREBRAS_API_KEY, GROQ_API_KEY, etc.
+
+trigger:
+  branches:
+    include: [ main, master ]
+  paths:
+    include:
+      - Dockerfile
+      - requirements.txt
+      - package.json
+      - src/**
+      - app/**
+      - azure-pipelines.yml
+
+pr: none
+
+variables:
+  - name: azureServiceConnection
+    value: 'anycloud-azure'
+  - name: resourceGroup
+    value: 'anycloud-rg'
+  - name: location
+    value: 'eastus'
+  - name: acrName
+    value: 'acsmartllmgateway'
+  - name: appName
+    value: 'diabetic-prediction-model-deeplearning-main'
+  - name: appPort
+    value: '8501'
+  - name: envName
+    value: 'diabetic-prediction-model-deeplearning-main-env'
+  - name: DOCKER_BUILDKIT
+    value: '1'
+  # Link Project Settings -> Variable groups -> anycloud-api-keys (secret values)
+  - group: anycloud-api-keys
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+- stage: BuildDeploy
+  displayName: Build + Deploy (single job)
+  jobs:
+  - job: main
+    displayName: ACR + Container Apps
+    steps:
+    - checkout: self
+      fetchDepth: 1
+
+    - task: AzureCLI@2
+      displayName: Providers + ACR + build + deploy + keys (one task)
+      inputs:
+        azureSubscription: $(azureServiceConnection)
+        scriptType: bash
+        scriptLocation: inlineScript
+        addSpnToEnvironment: true
+        inlineScript: |
+          set -euo pipefail
+          RG='$(resourceGroup)'; LOC='$(location)'; ACR='$(acrName)'; APP='$(appName)'; PORT='$(appPort)'; ENV='$(envName)'
+          IMAGE="$ACR.azurecr.io/$APP:$(Build.BuildId)"
+          LATEST="$ACR.azurecr.io/$APP:latest"
+          SERVER="$ACR.azurecr.io"
+
+          # --- fast provider check (register only if needed) ---
+          az extension add --name containerapp --upgrade --yes >/dev/null 2>&1 || true
+          for p in Microsoft.App Microsoft.ContainerRegistry Microsoft.OperationalInsights; do
+            st=$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || echo NotRegistered)
+            if [ "$st" != "Registered" ]; then
+              echo "Registering $p..."
+              az provider register -n "$p" --wait
+            fi
+          done
+
+          az group create -n "$RG" -l "$LOC" --only-show-errors >/dev/null
+          if ! az acr show -n "$ACR" -g "$RG" &>/dev/null; then
+            az acr create -n "$ACR" -g "$RG" -l "$LOC" --sku Basic --admin-enabled true --only-show-errors
+          fi
+          az acr update -n "$ACR" --admin-enabled true --only-show-errors >/dev/null
+
+          # --- build once, push once (BuildKit) ---
+          export DOCKER_BUILDKIT=1
+          az acr login -n "$ACR"
+          docker build --build-arg APP_PORT=$PORT -t "$LATEST" -t "$IMAGE" .
+          docker push "$LATEST"
+          docker push "$IMAGE"
+
+          U=$(az acr credential show -n "$ACR" --query username -o tsv)
+          P=$(az acr credential show -n "$ACR" --query passwords[0].value -o tsv)
+          # Ensure managed environment is Succeeded (not just present)
+          ENV_STATE=""
+          if az containerapp env show -n "$ENV" -g "$RG" &>/dev/null; then
+            ENV_STATE=$(az containerapp env show -n "$ENV" -g "$RG" --query properties.provisioningState -o tsv 2>/dev/null || echo Unknown)
+            echo "Environment exists: provisioningState=$ENV_STATE"
+          fi
+          if [ -n "$ENV_STATE" ] && [ "$ENV_STATE" != "Succeeded" ]; then
+            echo "Environment is not healthy ($ENV_STATE). Deleting dependent apps and environment..."
+            for APP_DEL in $(az containerapp list -g "$RG" --query "[?contains(properties.environmentId, '$ENV')].name" -o tsv 2>/dev/null); do
+              [ -n "$APP_DEL" ] && az containerapp delete -n "$APP_DEL" -g "$RG" --yes --only-show-errors || true
+            done
+            az containerapp env delete -n "$ENV" -g "$RG" --yes --only-show-errors || az resource delete --name "$ENV" -g "$RG" --resource-type Microsoft.App/managedEnvironments --only-show-errors || true
+            for i in $(seq 1 40); do
+              az containerapp env show -n "$ENV" -g "$RG" &>/dev/null || break
+              echo "  Waiting for environment deletion..."; sleep 15
+            done
+            ENV_STATE=""
+          fi
+          if [ -z "$ENV_STATE" ]; then
+            echo "Creating Container Apps environment $ENV in $LOC (often 5-15 minutes)..."
+            az containerapp env create -n "$ENV" -g "$RG" -l "$LOC" --only-show-errors
+          fi
+          for i in $(seq 1 60); do
+            ST=$(az containerapp env show -n "$ENV" -g "$RG" --query properties.provisioningState -o tsv 2>/dev/null || echo Unknown)
+            echo "  env provisioningState=$ST"
+            [ "$ST" = "Succeeded" ] && break
+            if [ "$ST" = "Failed" ] || [ "$ST" = "Canceled" ]; then echo "Environment provisioning failed: $ST"; exit 1; fi
+            sleep 20
+          done
+          ST=$(az containerapp env show -n "$ENV" -g "$RG" --query properties.provisioningState -o tsv 2>/dev/null || echo Unknown)
+          [ "$ST" = "Succeeded" ] || { echo "Environment not Succeeded after wait: $ST"; exit 1; }
+
+          if az containerapp show -n "$APP" -g "$RG" &>/dev/null; then
+            az containerapp update -n "$APP" -g "$RG" --image "$LATEST" --cpu 0.5 --memory 1.0Gi --min-replicas 1 --max-replicas 3 --only-show-errors
+          else
+            az containerapp create -n "$APP" -g "$RG" --environment "$ENV" --image "$LATEST" --target-port "$PORT" --ingress external --transport auto \
+              --registry-server "$SERVER" --registry-username "$U" --registry-password "$P" \
+              --cpu 0.5 --memory 1.0Gi --min-replicas 1 --max-replicas 3 --env-vars PORT=$PORT --only-show-errors
+          fi
+          az containerapp ingress enable -n "$APP" -g "$RG" --type external --target-port "$PORT" --transport auto --only-show-errors || true
+          az containerapp registry set -n "$APP" -g "$RG" --server "$SERVER" --username "$U" --password "$P" --only-show-errors || true
+
+          # --- API keys from variable group (optional secrets) ---
+          SECRETS=(); ENVS=("PORT=$PORT")
+          for KEY in CEREBRAS_API_KEY GROQ_API_KEY GEMINI_API_KEY GOOGLE_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY HF_API_KEY; do
+            VAL="${!KEY:-}"
+            if [ -n "$VAL" ]; then
+              SN=$(echo "$KEY" | tr '[:upper:]' '[:lower:]' | tr '_' '-')
+              SECRETS+=("$SN=$VAL")
+              ENVS+=("$KEY=secretref:$SN")
+            fi
+          done
+          if [ ${#SECRETS[@]} -gt 0 ]; then
+            echo "Injecting ${#SECRETS[@]} API key secret(s)..."
+            az containerapp secret set -n "$APP" -g "$RG" --secrets "${SECRETS[@]}" --only-show-errors
+            az containerapp update -n "$APP" -g "$RG" --set-env-vars "${ENVS[@]}" --only-show-errors
+          else
+            echo "WARNING: No API keys in variable group anycloud-api-keys - models will show Key Missing"
+          fi
+
+          REV=$(az containerapp revision list -n "$APP" -g "$RG" --query '[0].name' -o tsv 2>/dev/null || true)
+          [ -n "$REV" ] && az containerapp revision restart -n "$APP" -g "$RG" --revision "$REV" --only-show-errors || true
+          sleep 8
+          FQDN=$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)
+          STATUS=$(az containerapp show -n "$APP" -g "$RG" --query properties.runningStatus -o tsv)
+          echo "PUBLIC URL: https://$FQDN"
+          echo "runningStatus=$STATUS"
+          if [ "$STATUS" != "Running" ]; then
+            echo '===== LOGS (failure) ====='
+            az containerapp logs show -n "$APP" -g "$RG" --tail 100 --type console || true
+            exit 2
+          fi

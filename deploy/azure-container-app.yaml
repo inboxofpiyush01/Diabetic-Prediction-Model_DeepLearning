@@ -1,0 +1,12 @@
+properties:
+  configuration:
+    ingress:
+      external: true
+      targetPort: 8501
+  template:
+    containers:
+      - name: diabetic-prediction-model-deeplearning-main
+        image: acsmartllmgateway.azurecr.io/diabetic-prediction-model-deeplearning-main:latest
+        env:
+          - name: PORT
+            value: "8501"
